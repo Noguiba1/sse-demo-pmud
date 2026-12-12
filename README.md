@@ -19,15 +19,7 @@ docker compose up --build
 ```
 Obre http://localhost:8000
 
-## Què mostrar a la demo
 
-1. **Streaming SSE al terminal**: `curl -N -i http://localhost:8000/events` (amb `-i` es veuen les capçaleres de resposta)
-   Es veuen els blocs `id:` / `event:` / `data:`, el `retry: 3000` inicial i els comentaris `: ping` (heartbeat, cada 15 s).
-2. **Reconnexió amb Last-Event-ID**: al dashboard, "Tancar connexió SSE", espera uns segons i prem "Reconnectar". El client demana `?last_id=N` i el servidor reenvia només els events perduts.
-   Amb curl: `curl -N -H "Last-Event-ID: 20" http://localhost:8000/events`
-3. **Tolerància a fallades**: `docker stop sse-worker2`. Als 10 s passa a *fora de línia* i les seves tasques tornen a *Pendents* i les agafa worker1. `docker start sse-worker2` el recupera.
-4. **Concurrència asíncrona**: cada worker executa 2 tasques alhora en un sol fil (`asyncio`); el master atén tots els subscriptors SSE amb un sol procés.
-5. **Limitacions**: obre més de 6 pestanyes a HTTP/1.1 (límit de connexions per domini del navegador); posa un Nginx davant sense `proxy_buffering off` i comprova que els events arriben a ràfegues.
 
 ## Variables útils (docker-compose.yml)
 
