@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="ca">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cicle de vida de tasques · SSE</title>
+<style>
+:root{
+  --bg:#eef1f5; --panel:#ffffff; --ink:#18202b; --muted:#667085; --line:#d7dce4;
+  --pending:#8a94a6; --assigned:#2f6fed; --running:#d98a00; --validating:#7a4fd6;
+  --completed:#1f9d63; --failed:#d63b4a; --accent:#18202b;
+}
+@media (prefers-color-scheme: dark){
+  :root{ --bg:#10151c; --panel:#18202b; --ink:#e8ecf2; --muted:#94a0b4; --line:#2a3544;
+    --pending:#8a94a6; --assigned:#6c9bff; --running:#f0a830; --validating:#a78bf0;
+    --completed:#3ccf8e; --failed:#ff6b79; --accent:#e8ecf2; }
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:center;justify-content:space-between;padding:16px 24px;border-bottom:1px solid var(--line);background:var(--panel)}
+h1{font-size:18px;margin:0;font-weight:650}
+.conn{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:13px}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--pending)}
+.dot.on{background:var(--completed)} .dot.off{background:var(--failed)} .dot.wait{background:var(--running)}
+.actions{display:flex;gap:8px;flex-wrap:wrap}
+button{font:inherit;font-size:13px;padding:7px 12px;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:6px;cursor:pointer}
+button:hover{border-color:var(--ink)} button:focus-visible{outline:2px solid var(--assigned);outline-offset:2px}
+button.primary{background:var(--accent);color:var(--bg);border-color:var(--accent)}
+main{padding:20px 24px;display:grid;gap:20px}
+.workers{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
+.worker{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:12px 14px}
+.worker.offline{opacity:.55}
+.worker b{display:flex;align-items:center;gap:8px}
+.slots{display:flex;gap:4px;margin:8px 0 4px}
+.slot{height:6px;flex:1;background:var(--line);border-radius:3px}
+.slot.used{background:var(--assigned)}
+.worker small{color:var(--muted)}
+.board{display:grid;grid-template-columns:repeat(6,minmax(170px,1fr));gap:12px;overflow-x:auto;padding-bottom:6px}
+.col{min-width:170px}
+.col h2{font-size:13px;font-weight:650;margin:0 0 8px;display:flex;justify-content:space-between;border-top:3px solid var(--c);padding-top:6px}
+.col h2 span{color:var(--muted);font-weight:500}
+.cards{display:grid;gap:8px;align-content:start;min-height:60px}
+.card{background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--c);border-radius:5px;padding:9px 10px}
+.card .t{font-weight:600;font-size:14px}
+.card .m{color:var(--muted);font-size:12px;display:flex;justify-content:space-between;gap:6px;margin-top:2px}
+.bar{height:5px;background:var(--line);border-radius:3px;margin-top:7px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--c);transition:width .6s ease}
+.note{color:var(--failed);font-size:12px;margin-top:5px}
+.log{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:10px 12px}
+.log h2{font-size:13px;margin:0 0 6px;font-weight:650}
+.log ol{list-style:none;margin:0;padding:0;max-height:200px;overflow:auto;font:12px/1.6 ui-monospace,Menlo,Consolas,monospace}
+.log li{color:var(--muted);white-space:nowrap}
+.log li b{color:var(--ink);font-weight:600}
+.empty{color:var(--muted);font-size:12px}
+@media (prefers-reduced-motion: reduce){ .bar i{transition:none} }
+</style>
+</head>
+<body>
+<header>
+  <h1>Cicle de vida de tasques</h1>
+  <div class="conn"><span class="dot wait" id="dot"></span><span id="status">Connectant…</span>
+    <span>· últim event: <b id="lastid">–</b></span></div>
+  <div class="actions">
+    <button class="primary" id="add1">Afegir tasca</button>
+    <button id="add5">Afegir 5 tasques</button>
+    <button id="toggle">Tancar connexió SSE</button>
+  </div>
+</header>
+<main>
+  <section><div class="workers" id="workers"></div></section>
+  <section class="board" id="board"></section>
+  <section class="log"><h2>Events SSE rebuts</h2><ol id="log"></ol></section>
+</main>
+
+<script>
+const STATES = [
+  ["PENDING","Pendents","--pending"], ["ASSIGNED","Assignades","--assigned"],
+  ["RUNNING","En execució","--running"], ["VALIDATING","Validant","--validating"],
+  ["COMPLETED","Completades","--completed"], ["FAILED","Fallides","--failed"]
+];
+const tasks = new Map(), workers = new Map();
+let es = null, lastId = null;
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+function setStatus(kind, text){ $("dot").className = "dot " + kind; $("status").textContent = text; }
+
+function render(){
+  $("workers").innerHTML = [...workers.values()].sort((a,b)=>a.name.localeCompare(b.name)).map(w => {
+    const slots = Array.from({length:w.capacity},(_,i)=>`<div class="slot ${i<w.active?"used":""}"></div>`).join("");
+    return `<div class="worker ${w.status}"><b><span class="dot ${w.status==="online"?"on":"off"}"></span>${esc(w.name)}</b>
+      <div class="slots">${slots}</div><small>${w.status==="online"?w.active+" / "+w.capacity+" tasques":"fora de línia"} · ${w.done} completades</small></div>`;
+  }).join("") || '<div class="empty">Esperant que els workers es registrin…</div>';
+
+  $("board").innerHTML = STATES.map(([key,label,color]) => {
+    let list = [...tasks.values()].filter(t => t.state === key).sort((a,b)=>b.updated_at-a.updated_at);
+    const total = list.length;
+    if (key==="COMPLETED" || key==="FAILED") list = list.slice(0,8);
+    else list.sort((a,b)=>a.seq-b.seq);
+    const cards = list.map(t => `<div class="card" style="--c:var(${color})">
+      <div class="t">${esc(t.name)}</div>
+      <div class="m"><span>#${t.seq} · ${esc(t.id)}</span><span>${t.worker?esc(t.worker):"sense worker"}</span></div>
+      ${["RUNNING","VALIDATING","COMPLETED"].includes(key)?`<div class="bar"><i style="width:${t.progress}%"></i></div>`:""}
+      ${t.message?`<div class="note" style="${key==="COMPLETED"?"color:var(--muted)":""}">${esc(t.message)}</div>`:""}
+      ${t.attempts>1?`<div class="m"><span>intent ${t.attempts}</span></div>`:""}</div>`).join("");
+    return `<div class="col" style="--c:var(${color})"><h2>${label}<span>${total}</span></h2><div class="cards">${cards}</div></div>`;
+  }).join("");
+}
+
+function log(name, e){
+  const li = document.createElement("li");
+  const id = e.lastEventId ? "id " + e.lastEventId : "sense id";
+  let d = ""; try { const o = JSON.parse(e.data);
+    d = name==="task" ? `${o.name} → ${o.state}${o.worker?" @"+o.worker:""}` :
+        name==="worker" ? `${o.name} ${o.status} (${o.active}/${o.capacity})` :
+        name==="snapshot" ? `${o.tasks.length} tasques, ${o.workers.length} workers` : o.id||""; } catch {}
+  li.innerHTML = `<b>${esc(name)}</b> ${esc(id)} · ${esc(d)}`;
+  const ol = $("log"); ol.prepend(li); while (ol.children.length > 60) ol.lastChild.remove();
+}
+
+function track(name){
+  es.addEventListener(name, e => {
+    if (e.lastEventId) { lastId = e.lastEventId; $("lastid").textContent = lastId; }
+    const o = JSON.parse(e.data);
+    if (name==="snapshot"){ tasks.clear(); workers.clear(); o.tasks.forEach(t=>tasks.set(t.id,t)); o.workers.forEach(w=>workers.set(w.name,w)); }
+    else if (name==="task") tasks.set(o.id,o);
+    else if (name==="worker") workers.set(o.name,o);
+    else if (name==="removed") tasks.delete(o.id);
+    log(name, e); render();
+  });
+}
+
+function connect(resume){
+  const url = resume && lastId ? "/events?last_id=" + lastId : "/events";
+  es = new EventSource(url);
+  es.onopen = () => { setStatus("on","Connectat"); $("toggle").textContent = "Tancar connexió SSE"; };
+  es.onerror = () => { // el navegador reconnecta sol enviant Last-Event-ID
+    if (es.readyState === EventSource.CONNECTING) setStatus("wait","Reconnectant…");
+    else setStatus("off","Desconnectat");
+  };
+  ["snapshot","task","worker","removed"].forEach(track);
+}
+
+$("toggle").onclick = () => {
+  if (es && es.readyState !== EventSource.CLOSED) {
+    es.close(); setStatus("off","Tancat pel client"); $("toggle").textContent = "Reconnectar (recupera events perduts)";
+  } else connect(true);
+};
+const add = n => fetch("/api/tasks",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({count:n})});
+$("add1").onclick = () => add(1);
+$("add5").onclick = () => add(5);
+
+render(); connect(false);
+</script>
+</body>
+</html>

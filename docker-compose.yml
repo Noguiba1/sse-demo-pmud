@@ -1,0 +1,28 @@
+services:
+  master:
+    build: ./master
+    container_name: sse-master
+    ports:
+      - "8000:8000"
+    environment:
+      AUTO_TASKS: "true"        # el master genera tasques noves automàticament
+      AUTO_INTERVAL: "4"        # segons entre tasques automàtiques
+      WORKER_CAPACITY: "2"      # tasques simultànies per worker
+
+  worker1:
+    build: ./worker
+    container_name: sse-worker1
+    environment:
+      WORKER_NAME: worker1
+      MASTER_URL: http://master:8000
+    depends_on:
+      - master
+
+  worker2:
+    build: ./worker
+    container_name: sse-worker2
+    environment:
+      WORKER_NAME: worker2
+      MASTER_URL: http://master:8000
+    depends_on:
+      - master
